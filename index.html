@@ -504,8 +504,21 @@ const EXT_CACHE_KEY="bondiolist_ext_v1";
 function readExtCache(){try{return JSON.parse(localStorage.getItem(EXT_CACHE_KEY)||"{}")}catch(_){return {}}}
 function saveExtCache(c){try{localStorage.setItem(EXT_CACHE_KEY,JSON.stringify(c))}catch(_){}}
 
+/* Niveles de la hoja Progresos que NO están en la hoja Niveles y son Extreme Demon
+   (se busca su puesto en la AREDL para mostrarlo en "Niveles en progreso") */
+function offSheetExtremeNames(){
+  const set=new Set();
+  records.forEach(r=>{
+    const k=norm(r.level);
+    if(k&&!allLevelMap().has(k)&&difficultyOrder(levelDiffFor(r.level))===0)set.add(k);
+  });
+  return [...set];
+}
+
 async function loadExternalRanks(){
+  const offExtreme=offSheetExtremeNames();
   const orders=[...new Set(levels.map(l=>difficultyOrder(l.difficulty)).filter(o=>o<EXTERNAL_LISTS.length))];
+  if(offExtreme.length&&!orders.includes(0))orders.push(0);
   orders.forEach(o=>{externalState[o]="loading"});
   renderLevels();
   const cache=readExtCache();
@@ -518,13 +531,21 @@ async function loadExternalRanks(){
       group.forEach(l=>{const e=matchEntry(l,entries);l.externalRank=e?e.pos:null});
       externalState[o]="ok";
       cache[o]=group.map(l=>[norm(l.name),l.externalRank]);
+      if(o===0){
+        const byName=new Map();
+        entries.forEach(e=>{const k=norm(e.name);if(k&&!byName.has(k))byName.set(k,e.pos)});
+        offExtreme.forEach(k=>{if(byName.has(k))aredlOffPos.set(k,byName.get(k))});
+        cache.aredlOff=[...aredlOffPos.entries()];
+      }
     }catch(err){
       /* Si la lista no responde, se usa el último resultado guardado en este navegador */
       const saved=new Map(cache[o]||[]);
       group.forEach(l=>{const v=saved.get(norm(l.name));l.externalRank=v==null?null:v});
       externalState[o]=saved.size?"ok":"error";
+      if(o===0)(cache.aredlOff||[]).forEach(([k,v])=>{if(v)aredlOffPos.set(k,v)});
     }
     renderLevels();
+    renderRecordsPage();
     if(!roulSpinning)renderRoulette();
   }));
   saveExtCache(cache);
@@ -685,9 +706,42 @@ function recordThumbMap(){
   }
   return _tm;
 }
-/* Devuelve un objeto con .thumbnail: el del ranking si tiene; si no, el de la hoja Progresos */
+/* Todos los niveles de la hoja Niveles (incluye los que quedan fuera del Top 100) */
+let _lm=null,_lmSrc=null;
+function allLevelMap(){
+  if(_lmSrc!==levels){
+    _lm=new Map();
+    levels.forEach(l=>{const k=norm(l.name);if(k&&!_lm.has(k))_lm.set(k,l)});
+    _lmSrc=levels;
+  }
+  return _lm;
+}
+/* Dificultad de un nivel: la de la hoja Niveles; si no está, la escrita en alguna fila de Progresos */
+function levelDiffFor(name){
+  const k=norm(name);
+  const l=allLevelMap().get(k);
+  if(l)return l.difficulty;
+  return records.filter(r=>norm(r.level)===k).map(r=>r.levelDiff).find(Boolean)||"";
+}
+/* Puesto en la AREDL de los Extreme Demons que no están en la hoja Niveles */
+const aredlOffPos=new Map();
+/* Texto que explica dónde está (o por qué no está) un nivel en la lista */
+function listStatusText(name,info){
+  if(info)return "#"+info.rank+" en la lista";
+  const k=norm(name);
+  if(allLevelMap().has(k))return "No se encuentra dentro del Top 100";
+  if(difficultyOrder(levelDiffFor(name))===0){
+    const p=aredlOffPos.get(k);
+    if(p)return "Nadie se lo pasó aún, este nivel se encuentra en el puesto "+p+" en la AREDL.";
+  }
+  return "Nadie se lo pasó aún";
+}
+
+/* Devuelve un objeto con .thumbnail: el del ranking si tiene; si no, el de la hoja Niveles; si no, el de la hoja Progresos */
 function thumbSource(info,name){
   if(info&&safeImage(info.level.thumbnail))return info.level;
+  const lv=allLevelMap().get(norm(name));
+  if(lv&&safeImage(lv.thumbnail))return lv;
   const u=recordThumbMap().get(norm(name));
   if(u)return {thumbnail:u};
   return info?info.level:{thumbnail:""};
@@ -701,7 +755,9 @@ function levelIndex(){
 }
 /* Dificultad de un registro: primero la del ranking; si el nivel no está, la escrita en la hoja Progresos */
 function recordDifficulty(r,info){
-  return info?info.level.difficulty:(r.levelDiff||"");
+  if(info)return info.level.difficulty;
+  const l=allLevelMap().get(norm(r.level));
+  return l?l.difficulty:(r.levelDiff||levelDiffFor(r.level));
 }
 /* Orden "como en el ranking": rank más bajo (más difícil) primero; los que no están en la lista, al final */
 function byRank(a,b){
@@ -930,13 +986,14 @@ function completedRow(e){
 function progressRow(e){
   const info=e.info,l=info?info.level:null;
   const diff=recordDifficulty(e.record,info);
-  const badge=diff?difficultyBadge(diff):'<div class="sub">Fuera de la lista</div>';
+  const badge=diff?difficultyBadge(diff):"";
+  const status=info?"":`<div class="sub">${esc(listStatusText(e.name,null))}</div>`;
   return `<div class="plevel">
     <div class="prank">${info?"#"+info.rank:"—"}</div>
     ${thumbHtml(thumbSource(info,e.name),"sm")}
     <div class="pinfo">
       <div class="level-name">${levelLink(l?l.name:e.name)}</div>
-      ${badge}
+      ${badge}${status}
     </div>
     <div class="pside"><div class="pct">${esc(e.record.progress||"—")}</div><div class="bar"><i style="width:${progressPct(e.record)}%"></i></div></div>
   </div>`;
@@ -1068,7 +1125,7 @@ function levelModalHtml(name){
 
   const metaHtml=info
     ?`<div class="sub"><a href="${esc(linkForLevel(info.level))}" target="_blank" rel="noopener">Ver nivel ↗</a>${info.level.id?" · ID "+esc(info.level.id):""}</div>`
-    :'<div class="sub">Fuera del Top 100</div>';
+    :`<div class="sub">${esc(listStatusText(title,null))}</div>`;
 
   return `
     <div class="level-head">
@@ -1126,7 +1183,10 @@ function renderProgressList(){
     const levelName=e.info?e.info.level.name:r.level;
     return `<tr>
       <td>${playerCell(r.player,true)}</td>
-      <td><div class="name-line level-name" style="font-size:14px">${diffIconHtml(recordDifficulty(r,e.info))}${levelLink(levelName)}</div><div class="sub">${e.info?"#"+e.info.rank+" en la lista":"Fuera de la lista"}</div></td>
+      <td><div class="level-cell md">${thumbHtml(thumbSource(e.info,levelName),"md")}<div>
+        <div class="name-line level-name" style="font-size:14px">${diffIconHtml(recordDifficulty(r,e.info))}${levelLink(levelName)}</div>
+        <div class="sub">${esc(listStatusText(levelName,e.info))}</div>
+      </div></div></td>
       <td>${progressCell(r)}</td>
     </tr>`;
   }).join(""):'<tr><td colspan="3" class="muted">No hay niveles en progreso.</td></tr>';
