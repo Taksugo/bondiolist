@@ -9,6 +9,24 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,Segoe UI,Arial,sans-serif}
 body.modal-open{overflow:hidden}
+/* La página se desplaza dentro de #scroller: así la barra de la derecha empieza debajo de la barra de arriba */
+html,body{height:100%}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+header{flex-shrink:0;position:relative;z-index:5;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+#scroller{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scroll-behavior:smooth;overscroll-behavior:contain}
+body.modal-open #scroller{overflow:hidden}
+
+/* ---------- Barras de desplazamiento minimalistas ----------
+   La zona para agarrarla es de 12px (cómoda), pero se dibuja finita y se ensancha al pasar el mouse. */
+/* Firefox (Chrome usa las reglas ::-webkit-scrollbar de abajo) */
+@supports not selector(::-webkit-scrollbar){*{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.22) transparent}}
+::-webkit-scrollbar{width:12px;height:12px;background:transparent}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:12px;border:4px solid transparent;background-clip:padding-box;min-height:48px}
+::-webkit-scrollbar-thumb:hover{background-color:rgba(255,255,255,.32);border-width:2px}
+::-webkit-scrollbar-thumb:active{background-color:rgba(230,75,85,.75);border-width:2px}
+::-webkit-scrollbar-corner,::-webkit-scrollbar-button{display:none;background:transparent}
+nav{scrollbar-width:none}nav::-webkit-scrollbar{display:none;width:0;height:0}
 button,input,select{font:inherit}
 header{background:#15161a;padding:0 max(4%,calc((100% - 1200px)/2));display:flex;justify-content:space-between;align-items:stretch;gap:20px;min-height:70px}
 .brand{display:flex;align-items:center;gap:14px;min-height:70px}
@@ -31,7 +49,6 @@ nav button{position:relative;z-index:1}
 nav.has-hl button.active{background:none}
 @media(prefers-reduced-motion:reduce){.nav-hl{transition:none}}
 main{max-width:1200px;margin:auto;padding:26px 18px 60px}
-body{overflow-x:hidden}
 .hero{padding:26px;border-radius:12px;background:linear-gradient(120deg,#24252d,#191a20);margin-bottom:20px}
 .hero h1{margin-top:0}
 .eyebrow{color:var(--red);font-size:11px;font-weight:900;letter-spacing:2px}
@@ -167,6 +184,7 @@ footer{text-align:center;padding:24px;color:var(--muted);font-size:12px}
   </nav>
 </header>
 
+<div id="scroller">
 <main>
 <section id="page-levels">
   <div class="hero">
@@ -255,6 +273,7 @@ footer{text-align:center;padding:24px;color:var(--muted);font-size:12px}
 </section>
 </main>
 <footer>BondioList · By PYTELstudios</footer>
+</div>
 
 <div id="playerModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Detalle">
   <div class="modal-card" id="modalCard"></div>
@@ -1480,6 +1499,7 @@ async function switchPage(btn){
   }
 
   document.querySelectorAll("main>section").forEach(s=>s.classList.toggle("hidden",s!==newSec));
+  const sc=$("scroller");if(sc){sc.style.scrollBehavior="auto";sc.scrollTop=0;sc.style.scrollBehavior=""}
   if(reduceMotion||!newSec.animate)return;
 
   /* Entrada: cada bloque llega desde el costado con un pequeño retraso */
