@@ -20,7 +20,18 @@ nav{display:flex;align-items:stretch;gap:6px;overflow-x:auto}
 nav button{border:0;border-radius:0;background:none;color:var(--muted);padding:0 22px;white-space:nowrap;cursor:pointer;transition:background .15s,color .15s}
 nav button:hover{color:white;background:rgba(255,255,255,.035)}
 nav button.active{color:white;background:rgba(255,255,255,.08)}
+/* Rectángulo de la sección activa que se desliza entre pestañas */
+nav{position:relative}
+nav button{position:relative;z-index:1}
+.nav-hl{position:absolute;top:0;bottom:0;left:0;width:0;z-index:0;pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.06));
+  transition:transform .5s cubic-bezier(.65,0,.2,1),width .5s cubic-bezier(.65,0,.2,1)}
+.nav-hl::after{content:"";position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 100%,rgba(230,75,85,.22),transparent 70%);opacity:0;transition:opacity .35s}
+.nav-hl.moving::after{opacity:1}
+nav.has-hl button.active{background:none}
+@media(prefers-reduced-motion:reduce){.nav-hl{transition:none}}
 main{max-width:1200px;margin:auto;padding:26px 18px 60px}
+body{overflow-x:hidden}
 .hero{padding:26px;border-radius:12px;background:linear-gradient(120deg,#24252d,#191a20);margin-bottom:20px}
 .hero h1{margin-top:0}
 .eyebrow{color:var(--red);font-size:11px;font-weight:900;letter-spacing:2px}
@@ -1411,14 +1422,88 @@ async function loadSheets(){
   loadExternalRanks();
 }
 
-document.querySelectorAll("nav button").forEach(btn=>{
-  btn.addEventListener("click",()=>{
-    document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));
-    btn.classList.add("active");
-    document.querySelectorAll("main>section").forEach(s=>s.classList.add("hidden"));
-    $("page-"+btn.dataset.page).classList.remove("hidden");
+/* ---------- Cambio de sección animado ----------
+   - El rectángulo claro de la barra se desliza hasta la pestaña nueva (con un brillo rojo mientras se mueve).
+   - La sección actual se va hacia un costado desenfocándose y la nueva entra desde el otro lado,
+     pieza por pieza (cuadro de bienvenida, buscador, tablas y las primeras filas en cascada).
+   - La dirección depende de si vas a una pestaña de la derecha o de la izquierda. */
+const PAGE_ORDER=[...document.querySelectorAll("nav button")].map(b=>b.dataset.page);
+const navEl=document.querySelector("nav");
+const navHl=document.createElement("span");
+navHl.className="nav-hl";
+navEl.prepend(navHl);
+navEl.classList.add("has-hl");
+const reduceMotion=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+const EASE_OUT="cubic-bezier(.2,.8,.2,1)";
+let switchToken=0,hlTimer=0;
+
+function moveHighlight(btn,instant){
+  if(!btn)return;
+  if(instant)navHl.style.transition="none";
+  navHl.style.width=btn.offsetWidth+"px";
+  navHl.style.transform="translateX("+btn.offsetLeft+"px)";
+  if(instant){void navHl.offsetWidth;navHl.style.transition=""}
+  else{
+    navHl.classList.add("moving");
+    clearTimeout(hlTimer);
+    hlTimer=setTimeout(()=>navHl.classList.remove("moving"),520);
+  }
+}
+const activeBtn=()=>document.querySelector("nav button.active");
+moveHighlight(activeBtn(),true);
+window.addEventListener("load",()=>moveHighlight(activeBtn(),true));
+if("ResizeObserver" in window)new ResizeObserver(()=>moveHighlight(activeBtn(),true)).observe(navEl);
+
+async function switchPage(btn){
+  const page=btn.dataset.page;
+  const newSec=$("page-"+page);
+  const oldSec=document.querySelector("main>section:not(.hidden)");
+  if(oldSec===newSec)return;
+  const token=++switchToken;
+  const oldIdx=oldSec?PAGE_ORDER.indexOf(oldSec.id.replace("page-","")):0;
+  const dir=PAGE_ORDER.indexOf(page)>=oldIdx?1:-1;
+
+  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b===btn));
+  moveHighlight(btn);
+  btn.scrollIntoView({inline:"nearest",block:"nearest",behavior:reduceMotion?"auto":"smooth"});
+
+  document.querySelectorAll("main>section").forEach(s=>s.getAnimations({subtree:true}).forEach(a=>a.cancel()));
+
+  if(oldSec&&!reduceMotion&&oldSec.animate){
+    const out=oldSec.animate([
+      {opacity:1,transform:"none",filter:"blur(0)"},
+      {opacity:0,transform:"translateX("+(-dir*60)+"px) scale(.985)",filter:"blur(8px)"}
+    ],{duration:210,easing:"cubic-bezier(.5,0,.75,0)",fill:"forwards"});
+    try{await out.finished}catch(_){}
+    out.cancel();
+    if(token!==switchToken)return;
+  }
+
+  document.querySelectorAll("main>section").forEach(s=>s.classList.toggle("hidden",s!==newSec));
+  if(reduceMotion||!newSec.animate)return;
+
+  /* Entrada: cada bloque llega desde el costado con un pequeño retraso */
+  [...newSec.children].forEach((el,i)=>{
+    el.animate([
+      {opacity:0,transform:"translateX("+(dir*70)+"px)",filter:"blur(10px)"},
+      {opacity:1,transform:"none",filter:"blur(0)"}
+    ],{duration:560,delay:i*65,easing:EASE_OUT,fill:"backwards"});
   });
-});
+  /* Las primeras filas de tablas y listas caen en cascada */
+  [...newSec.querySelectorAll("tbody tr, .plevel")].slice(0,14).forEach((row,i)=>{
+    row.animate([
+      {opacity:0,transform:"translateY(14px)"},
+      {opacity:1,transform:"none"}
+    ],{duration:420,delay:180+i*35,easing:EASE_OUT,fill:"backwards"});
+  });
+  /* La cifra grande de la ruleta hace un pequeño "pop" */
+  const big=newSec.querySelector(".roul-target");
+  if(big)big.animate([
+    {transform:"scale(.7)",opacity:0},{transform:"scale(1.08)",opacity:1,offset:.7},{transform:"scale(1)"}
+  ],{duration:520,delay:200,easing:EASE_OUT,fill:"backwards"});
+}
+
+document.querySelectorAll("nav button").forEach(btn=>btn.addEventListener("click",()=>switchPage(btn)));
 $("search").addEventListener("input",renderLevels);
 $("difficultyFilter").addEventListener("change",renderLevels);
 $("playerSearch").addEventListener("input",renderPlayers);
